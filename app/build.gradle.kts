@@ -49,6 +49,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs side-by-side with the store build
+            applicationIdSuffix = ".baro"
+            versionNameSuffix = "-baro"
+        }
         release {
             // To include native symbol on play release
             ndk {

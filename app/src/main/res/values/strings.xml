@@ -57,6 +57,12 @@
     <string name="magnetic_north">Magnetic North</string>
     <string name="compass_rose">Compass rose</string>
     <string name="no_email_app">No email app found</string>
+    <string name="elevation_label">Elevation</string>
+    <string name="elevation_value">%1$d m</string>
+    <string name="elevation_detail">%1$.1f hPa · %2$s</string>
+    <string name="elevation_gps_calibrated">GPS-calibrated</string>
+    <string name="elevation_standard_pressure">Standard pressure · tap to calibrate</string>
+    <string name="elevation_recalibrate">Recalibrate elevation from GPS</string>
     <string name="magnetic_strength">Magnetic strength: <b>%1$d</b> µT</string>
     <string name="navigation">Navigation</string>
     <string name="tracks">Tracks</string>

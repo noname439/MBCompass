@@ -36,6 +36,9 @@ retain this copyright notice, and provide proper attribution.
     <uses-feature
         android:name="android.hardware.sensor.gyroscope"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.sensor.barometer"
+        android:required="false" />
 
     <queries>
         <intent>

@@ -26,6 +26,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +69,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -79,6 +85,8 @@ import com.mubarak.mbcompass.MainViewModel
 import com.mubarak.mbcompass.R
 import com.mubarak.mbcompass.core.location.AndroidLocationManager
 import com.mubarak.mbcompass.core.location.TAG
+import com.mubarak.mbcompass.core.sensors.AltimeterViewModel
+import com.mubarak.mbcompass.core.sensors.AltitudeState
 import com.mubarak.mbcompass.core.sensors.AndroidSensorEventListener
 import com.mubarak.mbcompass.core.sensors.SensorViewModel
 import com.mubarak.mbcompass.features.settings.SettingsViewModel
@@ -93,6 +101,7 @@ fun NavScreen(
     sensorViewModel: SensorViewModel = viewModel(),
     mainViewModel: MainViewModel = viewModel(),
     settingsViewModel: SettingsViewModel = hiltViewModel<SettingsViewModel>(),
+    altimeterViewModel: AltimeterViewModel = viewModel(),
     navigateToSettings: () -> Unit
 ) {
 
@@ -129,6 +138,29 @@ fun NavScreen(
     }
 
     KeepScreenOn()
+
+    // Barometer: run only while the screen is resumed, and grab one GPS fix (if location
+    // permission was already granted) to calibrate absolute elevation.
+    val altimeterLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(altimeterLifecycleOwner, altimeterViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    altimeterViewModel.start()
+                    if (altimeterViewModel.isAvailable) {
+                        requestLocationIfPermitted(context, androidLocationManager)
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> altimeterViewModel.stop()
+                else -> {}
+            }
+        }
+        altimeterLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            altimeterLifecycleOwner.lifecycle.removeObserver(observer)
+            altimeterViewModel.stop()
+        }
+    }
     var magneticStrength by remember { mutableFloatStateOf(0F) }
 
     val azimuthSensor by mainViewModel.azimuth.collectAsStateWithLifecycle()
@@ -179,6 +211,7 @@ fun MBCompass(
     modifier: Modifier = Modifier,
     viewModel: MainViewModel = viewModel(),
     sensorViewModel: SensorViewModel = viewModel(),
+    altimeterViewModel: AltimeterViewModel = viewModel(),
     androidLocationManager: AndroidLocationManager,
     degreeIn: Azimuth,
     magneticStrength: Float,
@@ -188,6 +221,11 @@ fun MBCompass(
 
     val location by sensorViewModel.location.collectAsStateWithLifecycle()
     val trueNorthEnabled by sensorViewModel.trueNorthEnabled.collectAsStateWithLifecycle()
+    val altitudeState by altimeterViewModel.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(location) {
+        altimeterViewModel.calibrateFrom(location)
+    }
 
     LaunchedEffect(
         degreeIn, magneticStrength
@@ -278,9 +316,91 @@ fun MBCompass(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = 8.dp)
                 )
+
+                if (altimeterViewModel.isAvailable) {
+                    ElevationReadout(
+                        state = altitudeState,
+                        modifier = Modifier.padding(top = 16.dp),
+                        onRecalibrate = {
+                            altimeterViewModel.requestRecalibration()
+                            requestLocationIfPermitted(context, androidLocationManager)
+                        }
+                    )
+                }
             }
         }
     }
+}
+
+/**
+ * iOS Compass-style elevation line, e.g. "▲ 15 m Elevation", with the live pressure
+ * and calibration source underneath. Tap to recalibrate from a fresh GPS fix.
+ */
+@Composable
+fun ElevationReadout(
+    state: AltitudeState?,
+    modifier: Modifier = Modifier,
+    onRecalibrate: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.clickable(
+            onClickLabel = stringResource(R.string.elevation_recalibrate),
+            role = Role.Button,
+            onClick = onRecalibrate
+        )
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painter = painterResource(R.drawable.altitude_high_24px),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = state?.let {
+                    stringResource(R.string.elevation_value, it.altitudeMeters.roundToInt())
+                } ?: "—",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.elevation_label),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (state != null) {
+            Text(
+                text = stringResource(
+                    R.string.elevation_detail,
+                    state.pressureHpa,
+                    stringResource(
+                        if (state.calibrated) R.string.elevation_gps_calibrated
+                        else R.string.elevation_standard_pressure
+                    )
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** Requests a location fix silently; does nothing if permission hasn't been granted. */
+@SuppressLint("MissingPermission")
+private fun requestLocationIfPermitted(
+    context: Context,
+    androidLocationManager: AndroidLocationManager
+) {
+    val granted = listOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    ).any {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+    if (granted) androidLocationManager.registerLocationListener()
 }
 
 private fun handleLocationRequest(
